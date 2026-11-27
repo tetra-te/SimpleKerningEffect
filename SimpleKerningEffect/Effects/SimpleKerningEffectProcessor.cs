@@ -200,7 +200,7 @@ namespace SimpleKerningEffect.Effects
             {
                 oldLenOfEffects = item.Effects.Count;
                 chain.UpdateChain(item.Effects);
-                newDescription = chain.UpdateOutputAndDescription(effectDescription, newDescription);
+                newDescription = chain.UpdateOutput(effectDescription, newDescription);
             }
 
             return newDescription;
@@ -220,7 +220,7 @@ namespace SimpleKerningEffect.Effects
         }
 
         static bool ContainsNum(string numbersExpression, int searchTarget, int length)
-        {                              
+        {
             numbersExpression = numbersExpression.Replace(" ", "");
 
             if (string.IsNullOrEmpty(numbersExpression) || searchTarget > length)
@@ -295,13 +295,12 @@ namespace SimpleKerningEffect.Effects
 
         public void SetInput(ID2D1Image? input)
         {
-            chain.SetInputAndEffects(input, item.Effects);
+            chain.SetInput(input);
         }
 
         public void Dispose()
         {
             chain.Dispose();
         }
-
     }
 }

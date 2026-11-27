@@ -10,27 +10,24 @@ namespace SimpleKerningEffect.ForVideoEffectChain
     public class VideoEffectChainNode : IDisposable
     {
         readonly IGraphicsDevicesAndContext devices;
-        readonly AffineTransform2D transform;
+        readonly AffineTransform2D outTrans;
+        readonly AffineTransform2D inTrans;
         readonly ID2D1Bitmap empty;
         readonly FrameAndLength fl = new();
-        ID2D1Image? input;
-        bool isEmpty;
         List<(IVideoEffect effect, IVideoEffectProcessor processor)> Chain = [];
-        TimelineItemSourceDescription? lastTimelineSourceDescription;
-        DrawDescription? lastDrawDescription;
 
-        ID2D1Image output;
-        public ID2D1Image Output => isEmpty ? empty : output;
+        readonly ID2D1Image output;
+        public ID2D1Image Output => output;
 
         public VideoEffectChainNode(IGraphicsDevicesAndContext devices)
         {
             this.devices = devices;
-            transform = new AffineTransform2D(devices.DeviceContext);
-            output = transform.Output;
-
             empty = devices.DeviceContext.CreateEmptyBitmap();
-            
-            isEmpty = true;
+            inTrans = new AffineTransform2D(devices.DeviceContext);
+            inTrans.SetInput(0, empty, true);
+            outTrans = new AffineTransform2D(devices.DeviceContext);
+            inTrans.SetInput(0, inTrans.Output, true);
+            output = outTrans.Output;
         }
 
         public void UpdateChain(ImmutableList<IVideoEffect> effects)
@@ -59,68 +56,39 @@ namespace SimpleKerningEffect.ForVideoEffectChain
             Chain = newChain;
         }
 
-        public void SetInputAndEffects(ID2D1Image? input, ImmutableList<IVideoEffect> effects)
+        public void SetInput(ID2D1Image? input)
         {
-            this.input = input;
-            if (input == null)
-            {
-                isEmpty = true;
-                return;
-            }
-            else
-            {
-                if (effects.Count > 0)
-                {
-                    UpdateChain(effects);
-
-                    if (lastTimelineSourceDescription is not null && lastDrawDescription is not null)
-                        UpdateOutputAndDescription(lastTimelineSourceDescription, lastDrawDescription);
-                    else
-                        transform.SetInput(0, input, true);
-                }
-                else
-                {
-                    transform.SetInput(0, input, true);
-                }
-                isEmpty = false;
-            }
+            inTrans.SetInput(0, input ?? empty, true);
         }
 
         public void ClearChain()
         {
-            foreach (var (_, processor) in Chain)
+            foreach ((IVideoEffect _, IVideoEffectProcessor processor) in Chain)
             {
                 processor.ClearInput();
                 processor.Dispose();
             }
             Chain.Clear();
-            transform.SetInput(0, input, true);
+            outTrans.SetInput(0, inTrans.Output, true);
         }
 
         public void ClearInput()
         {
-            input = null;
-            transform.SetInput(0, null, true);
+            inTrans.SetInput(0, empty, true);
+            outTrans.SetInput(0, inTrans.Output, true);
+
             foreach (var (_, processor) in Chain)
             {
                 processor.ClearInput();
                 processor.Dispose();
             }
+
             Chain.Clear();
         }
 
-        public DrawDescription UpdateOutputAndDescription(TimelineItemSourceDescription timelineSourceDescription, DrawDescription drawDescription)
+        public DrawDescription UpdateOutput(EffectDescription effectDescription, DrawDescription drawDescription)
         {
-            lastTimelineSourceDescription = timelineSourceDescription;
-            lastDrawDescription = drawDescription;
-
-            if (input == null)
-            {
-                isEmpty = true;
-                return drawDescription;
-            }
-
-            fl.UpdateFrom(timelineSourceDescription);
+            fl.UpdateFrom(effectDescription);
             DrawDescription desc = new(
                 drawDescription.Draw,
                 drawDescription.CenterPoint,
@@ -133,30 +101,33 @@ namespace SimpleKerningEffect.ForVideoEffectChain
                 drawDescription.Controllers
                 );
 
-            ID2D1Image? image = input;
-            foreach (var (effect, processor) in Chain)
+            ID2D1Image image = inTrans.Output;
+
+            foreach ((IVideoEffect effect, IVideoEffectProcessor processor) in Chain)
             {
                 if (effect.IsEnabled)
                 {
                     IVideoEffectProcessor item = processor;
                     item.SetInput(image);
-                    TimelineItemSourceDescription timeLineItemSourceDescription
-                        = new(timelineSourceDescription, fl.Frame, fl.Length, timelineSourceDescription.Layer);
-                    EffectDescription effectDescription = new(timeLineItemSourceDescription, desc, 0, 1);
-                    desc = item.Update(effectDescription);
+                    TimelineItemSourceDescription timeLineItemSourceDescription =
+                        new(effectDescription, fl.Frame, fl.Length, effectDescription.Layer);
+                    EffectDescription ed =
+                        new(timeLineItemSourceDescription, desc, effectDescription.InputIndex, effectDescription.InputCount, effectDescription.GroupIndex, effectDescription.GroupCount);
+                    desc = item.Update(ed);
                     image = item.Output;
                 }
             }
 
-            transform.SetInput(0, image, true);
-            isEmpty = false;
+            outTrans.SetInput(0, image, true);
             return desc;
         }
 
         public void Dispose()
         {
-            transform.SetInput(0, null, true);
-            transform.Dispose();
+            outTrans.SetInput(0, null, true);
+            outTrans.Dispose();
+            inTrans.SetInput(0, null, true);
+            inTrans.Dispose();
             empty.Dispose();
             output.Dispose();
 
